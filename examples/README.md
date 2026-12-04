@@ -17,8 +17,8 @@ cell-problem declaration across identification and validation.
 - `ebsd_ctf_to_mesh.py` and `ebsd_gb_diffusion.py` demonstrate the EBSD path.
 - `materialite_slice_to_mesh.py` crops a saved Materialite section and compares
   exact and smoothed native EBSD meshes, without running hydrogen transport.
-- `am_multilayer.py`, `am_slice.py`, and `am_slice_to_mesh.py` simulate a
-  multilayer tungsten wall, export its central section, and mesh the full section.
+- `am_multilayer.py` simulates a multilayer tungsten wall and plots its central
+  IPF map. `am_slice.py` and `am_slice_to_mesh.py` convert and mesh saved sections.
 - `gb_homogenisation.py` identifies effective diffusivity, validates it against
   permeation and uptake, and generates the study figures in one run.
 - `li2022_fig4.py` and `li2022_fig4_codim.py` reproduce and compare the two
@@ -59,23 +59,20 @@ python -c 'import cupy; print(cupy.cuda.runtime.getDeviceProperties(0)["name"])'
 To develop against the sibling Materialite checkout, install it into the active
 environment with `python -m pip install -e ../materialite`.
 
-Run the default ten-layer tungsten wall benchmark and mesh the resulting section.
-The runner uses the active Python for its native EBSD archive checks. Use
-`--output` to give each new simulation a separate results directory.
+Run the ten-layer tungsten wall benchmark to generate the central
+build-direction IPF map.
 
 ```bash
 python examples/am_multilayer.py
-python examples/am_slice_to_mesh.py --smoothing none
 ```
 
-The default simulation writes `slice_xz.npz` and `slice_xz-ebsd.npz` under
-`examples/results/am_multilayer/layers_10/`. `am_slice_to_mesh.py` reads that
-native archive by default. It also accepts `--source-slice` and `--output` for a
-different run. Its Taubin mode pins exposed raster edges during smoothing and
-checks grain areas, tags, orientations, and SI coordinates.
+The simulation writes `examples/results/am_multilayer/ipf_bd.png`. Use
+`--output` to choose a different PNG path.
 
-To re-export a saved raw section and mesh it, use the standard FESTIM/UPXO
-environment. These two steps run on the CPU.
+To re-export a previously saved raw section and mesh it, use the standard
+FESTIM/UPXO environment. These two steps run on the CPU. The mesher's Taubin
+mode pins exposed raster edges and checks grain areas, tags, orientations,
+and SI coordinates.
 
 ```bash
 python examples/am_slice.py --slice /path/to/slice_xz.npz \
