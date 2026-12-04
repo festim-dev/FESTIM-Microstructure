@@ -75,19 +75,18 @@ show the domain lengths in micrometres, and `ipf.html` includes a BCC IPF key.
 
 With PyVista 0.49 or later, install the HTML exporter with
 `python -m pip install trame-pyvista`. Set `PYVISTA_OFF_SCREEN=true` to save
-both HTML files without opening windows. Pass `--no-show` for PNG-only runs.
+both HTML files without opening windows. Pass `--no-show` to skip both HTML files.
 On WSL, use `GALLIUM_DRIVER=d3d12` as in the original Materialite demo if the
 viewer has OpenGL trouble.
 
-To re-export a previously saved raw section and mesh it, use the standard
-FESTIM/UPXO environment. These two steps run on the CPU. The mesher's Taubin
-mode pins exposed raster edges and checks grain areas, tags, orientations,
-and SI coordinates.
+Both simulations also save `volume.npz` and `slice_xz.npz` beside the PNG.
+The Chen archive contains the central x-z plane. The Wu archive contains the
+same side-wall window and indexed pixels as its PNG. The mesher reads the archive
+in the CPU-based FESTIM/UPXO environment. Its Taubin mode pins exposed raster
+edges and checks grain areas, tags, orientations, and SI coordinates.
 
 ```bash
-python examples/am_slice.py --slice /path/to/slice_xz.npz \
-  --output /path/to/slice_xz-ebsd.npz
-python examples/am_slice_to_mesh.py --source-slice /path/to/slice_xz-ebsd.npz \
+python examples/am_slice_to_mesh.py --source-slice /path/to/slice_xz.npz \
   --smoothing none
 ```
 

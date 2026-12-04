@@ -11,6 +11,7 @@ direction are unspecified. The initial grains are synthetic and the model
 uses Materialite's default grain kinetics. The run also exports interactive
 spin and IPF views of the full domain. Press Q in each PyVista window to
 save its current view.
+The voxel fields and side-wall window are saved as volume.npz and slice_xz.npz.
 https://doi.org/10.3390/met16070741
 """
 
@@ -23,6 +24,7 @@ from am_multilayer import (
     IPF_SYMMETRY,
     MeltTrackingModel,
     save_domain_html,
+    save_simulation_archives,
 )
 from materialite import Material, get_ipf_colors
 from materialite.models.convolution_microstructure_model import LaserBeam
@@ -146,35 +148,31 @@ def make_scan_path(material, footprint, n_layers, base_planes, layer_planes):
     return laser
 
 
-def save_side_ipf(
-    spins, temperature, ever_melted, orientations, base_planes, dx, output
-):
-    """Plot a centred side-plane window, omitting unmelted and liquid cells."""
-    nx, _, nz = spins.shape
+def side_ipf_window(dimensions, base_planes, dx):
+    """Select the deposition window centred across the side near the build top."""
+    nx, _, nz = dimensions
     width = min(nx, round(800e-6 / dx))
     height = min(nz - base_planes, round(600e-6 / dx))
     left = (nx - width) // 2
     # The first voxel centre lies half a voxel inside the simulated side.
-    window = (slice(left, left + width), 0, slice(nz - height, nz))
-    side_spins = spins[window].T
-    side_temperature = temperature[window].T
-    valid = (
-        ever_melted[window].T
-        & (side_spins > 0)
-        & np.isfinite(side_temperature)
-        & (side_temperature < MELT_K)
-    )
+    return (slice(left, left + width), 0, slice(nz - height, nz))
+
+
+def save_side_ipf(section, orientations, base_planes, dx, output):
+    """Plot the same side-plane pixels and mask as the meshing archive."""
+    side_spins = section["spin_xz"]
+    valid = section["indexed"]
     if not valid.any():
         raise RuntimeError("No resolidified pixels in the side-plane window")
 
     colors = get_ipf_colors(IPF_DIRECTION, orientations, IPF_SYMMETRY)
     rgb = np.full((*side_spins.shape, 3), 0.9)
     rgb[valid] = colors[side_spins[valid]]
-    extent = (
-        dx
-        * 1e6
-        * np.array([left, left + width, nz - height - base_planes, nz - base_planes])
-    )
+    x, z = section["voxel_corner_origin_m"]
+    z -= base_planes * dx
+    spacing_x, spacing_z = section["spacing_m"]
+    height, width = side_spins.shape
+    extent = 1e6 * np.array([x, x + width * spacing_x, z, z + height * spacing_z])
     fig, ax = plt.subplots(figsize=(7, 5), layout="constrained")
     ax.imshow(rgb, origin="lower", extent=extent, interpolation="nearest")
     ax.set(
@@ -198,7 +196,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument(
-        "--no-show", action="store_true", help="Save only the section PNG"
+        "--no-show", action="store_true", help="Skip the interactive HTML views"
     )
     args = parser.parse_args()
 
@@ -229,10 +227,11 @@ def main():
     spin_count = 10_000
     orientations = Orientation.random(spin_count, rng=rng)
     material = Material(dimensions=dims, spacing=[dx] * 3, origin=[dx / 2] * 3)
+    initial_spin = rng.integers(1, spin_count, material.num_points, dtype=np.int32)
     material = material.create_fields(
         {
             "temperature": np.full(material.num_points, INITIAL_TEMPERATURE_K),
-            "spin": rng.integers(1, spin_count, material.num_points, dtype=np.int32),
+            "spin": initial_spin,
         }
     )
     laser = make_scan_path(material, footprint, args.layers, base_planes, layer_planes)
@@ -270,15 +269,19 @@ def main():
         flush=True,
     )
     result = model.run(material, laser, "temperature", "spin")
-    save_side_ipf(
-        result.extract("spin").astype(int).reshape(dims),
-        result.extract("temperature").reshape(dims),
-        model.ever_melted.get(),
+    section = save_simulation_archives(
+        result,
         orientations,
-        base_planes,
-        dx,
-        args.output,
+        initial_spin,
+        model,
+        output_dir=args.output.parent,
+        deposition_start=base_planes,
+        layer_thickness=LAYER_M,
+        melt_temperature=MELT_K,
+        requested_steps=steps,
+        section_window=side_ipf_window(result.dimensions, base_planes, dx),
     )
+    save_side_ipf(section, orientations, base_planes, dx, args.output)
     if not args.no_show:
         save_domain_html(result, orientations, args.output.parent)
 

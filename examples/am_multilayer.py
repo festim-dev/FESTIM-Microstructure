@@ -5,6 +5,7 @@ Run in the FESTIM-Microstructure environment with Materialite and CUDA:
 
 The default ten-layer run writes a build-direction IPF map of the central
 x-z section and exports interactive spin and IPF views of the full domain.
+The voxel fields and central section are saved as volume.npz and slice_xz.npz.
 Press Q in each PyVista window to save its current view. The model uses a
 local scan window and a synthetic substrate.
 https://doi.org/10.1016/j.matdes.2023.112363
@@ -17,6 +18,7 @@ import cupy as cp
 import matplotlib as mpl
 import numpy as np
 import pyvista as pv
+from am_slice import make_section
 from materialite import Material, get_ipf, get_ipf_colors
 from materialite.get_ipf_colors import (
     _get_ipf_colors_from_fundamental_points,
@@ -139,10 +141,11 @@ def make_wall_path(material, n_layers, z_start_voxels):
     return laser
 
 
-def save_wall_ipf(spin, temperature, melted, orientations, dx, layers, output):
+def save_wall_ipf(section, orientations, dx, layers, output):
     """Plot the central section above the substrate, coloured by build direction."""
-    indexed = melted & (spin > 0) & np.isfinite(temperature)
-    indexed &= temperature < MELT_TEMPERATURE_K
+    start = int(section["deposition_start_index"])
+    spin = section["spin_xz"][start:]
+    indexed = section["indexed"][start:]
     if not indexed.any():
         raise RuntimeError("The central section contains no resolidified wall pixels")
 
@@ -269,6 +272,69 @@ def save_domain_html(material, orientations, output_dir):
     )
 
 
+def save_simulation_archives(
+    material,
+    orientations,
+    initial_spin,
+    model,
+    *,
+    output_dir,
+    deposition_start,
+    layer_thickness,
+    melt_temperature,
+    requested_steps,
+    section_window=None,
+):
+    """Save the final voxel fields and the x-z section for meshing."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    dims = material.dimensions
+    spin = material.extract("spin").astype(np.int32).reshape(dims)
+    temperature = material.extract("temperature").reshape(dims)
+    melted = cp.asnumpy(model.ever_melted)
+    initial = initial_spin.reshape(dims)
+    rotations = orientations.rotation_matrix
+    spacing, origin = material.spacing, material.origin
+    metadata = {
+        "layer_thickness_m": layer_thickness,
+        "melt_temperature_K": melt_temperature,
+        "completed_steps": model.time_step,
+        "requested_steps": requested_steps,
+    }
+    np.savez_compressed(
+        output_dir / "volume.npz",
+        version=1,
+        spin_xyz=spin,
+        temperature_K_xyz=temperature,
+        ever_melted_xyz=melted,
+        initial_spin_xyz=initial,
+        spacing_m=spacing,
+        voxel_centre_origin_m=origin,
+        rotation_matrix_by_spin=rotations,
+        bunge_euler_rad_by_spin=orientations.euler_angles,
+        deposition_start_index=deposition_start,
+        complete=True,
+        array_axes="xyz; origin is the centre of voxel [0,0,0]",
+        **metadata,
+    )
+    section = make_section(
+        spin,
+        temperature,
+        melted,
+        initial,
+        rotations,
+        spacing,
+        origin,
+        deposition_start,
+        melt_temperature,
+        allow_empty=True,
+        window=section_window,
+    )
+    np.savez_compressed(
+        output_dir / "slice_xz.npz", **section, simulation_complete=True, **metadata
+    )
+    return section
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layers", type=int, default=REFERENCE_LAYERS)
@@ -291,7 +357,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=OUTPUT, help="Output PNG path")
     parser.add_argument(
-        "--no-show", action="store_true", help="Save only the section PNG"
+        "--no-show", action="store_true", help="Skip the interactive HTML views"
     )
     args = parser.parse_args()
     if args.output.is_dir():
@@ -311,10 +377,11 @@ def main():
     rng = np.random.default_rng(args.seed)
     spin_count = 10_000
     material = Material(dimensions=dims, spacing=[dx] * 3, origin=[dx / 2] * 3)
+    initial_spin = rng.integers(1, spin_count, material.num_points, dtype=np.int32)
     material = material.create_fields(
         {
             "temperature": np.full(material.num_points, INITIAL_TEMPERATURE_K),
-            "spin": rng.integers(1, spin_count, material.num_points, dtype=np.int32),
+            "spin": initial_spin,
         }
     )
     orientations = Orientation.random(spin_count, rng=rng)
@@ -349,16 +416,18 @@ def main():
         },
     )
     result = model.run(material, laser, "temperature", "spin")
-    window = (slice(None), ny // 2, slice(base_voxels, None))
-    save_wall_ipf(
-        result.extract("spin").astype(int).reshape(dims)[window].T,
-        result.extract("temperature").reshape(dims)[window].T,
-        cp.asnumpy(model.ever_melted[window]).T,
+    section = save_simulation_archives(
+        result,
         orientations,
-        dx,
-        args.layers,
-        args.output,
+        initial_spin,
+        model,
+        output_dir=args.output.parent,
+        deposition_start=base_voxels,
+        layer_thickness=LAYER_THICKNESS_M,
+        melt_temperature=MELT_TEMPERATURE_K,
+        requested_steps=steps,
     )
+    save_wall_ipf(section, orientations, dx, args.layers, args.output)
     print(args.output)
     if not args.no_show:
         save_domain_html(result, orientations, args.output.parent)

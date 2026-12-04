@@ -26,12 +26,17 @@ def make_section(
     origin,
     deposition_start,
     melt_temperature=1928.0,
+    *,
+    allow_empty=False,
+    window=None,
 ):
-    """Extract the central plane, retaining only processed solid deposition.
+    """Extract an x-z window, defaulting to the full central plane.
 
     Arrays in the volume are indexed [x, y, z]. Native labels are [row=z,
     column=x]; grain zero denotes excluded pixels, never physical porosity.
     ``source_spin_by_grain`` includes a reserved zero row.
+    Set ``allow_empty`` to retain the raw fields when no pixels are indexed.
+    ``window`` selects (x slice, y index, z slice) in the original volume.
     """
     spin = np.asarray(spin)
     if spin.ndim != 3 or spin.dtype.kind not in "iu":
@@ -61,12 +66,22 @@ def make_section(
     if not 0 <= deposition_start < spin.shape[2]:
         raise ValueError("deposition_start is outside the volume")
 
-    y_index = spin.shape[1] // 2
-    raw = spin[:, y_index, :].T.copy()
-    temp = np.asarray(temperature)[:, y_index, :].T.copy()
-    melted = np.asarray(ever_melted, dtype=bool)[:, y_index, :].T.copy()
+    nx, ny, nz = spin.shape
+    if window is None:
+        window = (slice(None), ny // 2, slice(None))
+    x_slice, y_index, z_slice = window
+    x_start, x_stop, x_step = x_slice.indices(nx)
+    z_start, z_stop, z_step = z_slice.indices(nz)
+    if not (0 <= y_index < ny and x_start < x_stop and z_start < z_stop):
+        raise ValueError("the x-z window must be nonempty and inside the volume")
+    if (x_step, z_step) != (1, 1):
+        raise ValueError("the x-z window must have consecutive voxels")
+
+    raw = spin[window].T.copy()
+    temp = np.asarray(temperature)[window].T.copy()
+    melted = np.asarray(ever_melted, dtype=bool)[window].T.copy()
     deposition = np.broadcast_to(
-        np.arange(spin.shape[2])[:, None] >= deposition_start, raw.shape
+        np.arange(z_start, z_stop)[:, None] >= deposition_start, raw.shape
     ).copy()
     indexed = melted & deposition & (raw > 0) & np.isfinite(temp)
     indexed &= temp < melt_temperature
@@ -79,16 +94,18 @@ def make_section(
         labels[selected] = pieces[selected] + len(source_spins) - 1
         source_spins.extend([int(source_spin)] * count)
     source_spins = np.asarray(source_spins, dtype=np.int32)
-    if len(source_spins) == 1:
+    if len(source_spins) == 1 and not allow_empty:
         raise ValueError("the section contains no processed solid deposition pixels")
 
     original_rotations = rotations[source_spins[1:]]
     section_rotations = SECTION_BASIS @ original_rotations
     # SciPy returns (x,y,z,w); FESTIM-Microstructure uses (w,x,y,z).
-    quats = Rotation.from_matrix(section_rotations).as_quat()[:, [3, 0, 1, 2]]
+    quats = np.empty((0, 4))
+    if len(section_rotations):
+        quats = Rotation.from_matrix(section_rotations).as_quat()[:, [3, 0, 1, 2]]
     quats = np.where(quats[:, :1] < 0, -quats, quats)
     lookup = np.vstack(([1.0, 0, 0, 0], quats))
-    corner = origin - spacing / 2
+    corner = origin - spacing / 2 + spacing * [x_start, y_index, z_start]
     return {
         "version": np.array(1),
         "labels": labels,
@@ -100,7 +117,7 @@ def make_section(
         "vox": spacing[[0, 2]] * 1e6,
         "mesh_unit": np.array(1e-6),
         "spin_xz": raw,
-        "initial_spin_xz": np.asarray(initial_spin)[:, y_index, :].T.copy(),
+        "initial_spin_xz": np.asarray(initial_spin)[window].T.copy(),
         "temperature_K": temp,
         "ever_melted": melted,
         "deposition_mask": deposition,
@@ -113,7 +130,7 @@ def make_section(
         "spacing_m": spacing[[0, 2]],
         "voxel_corner_origin_m": corner[[0, 2]],
         "array_axes": np.array("rows=z, columns=x; section frame=(x,z,-y)"),
-        "deposition_start_index": np.array(deposition_start),
+        "deposition_start_index": np.array(deposition_start - z_start),
     }
 
 

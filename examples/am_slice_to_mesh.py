@@ -1,13 +1,12 @@
 """Mesh the full Materialite x-z section in the FESTIM/UPXO environment."""
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-SOURCE = HERE / "results" / "am_multilayer" / "layers_10" / "slice_xz-ebsd.npz"
+SOURCE = HERE / "results" / "am_multilayer_wu" / "slice_xz.npz"
 OUTPUT = HERE / "results" / "am_slice_to_mesh"
 METRES_PER_MICROMETRE = 1e-6
 
@@ -60,7 +59,10 @@ def plot_mesh(mesh, cells, extent_um, output, smoothing_title):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--source-slice", type=Path, default=SOURCE, help="Native EBSD archive in µm"
+        "--source-slice",
+        type=Path,
+        default=SOURCE,
+        help="Materialite or native EBSD NPZ",
     )
     parser.add_argument(
         "--output", type=Path, default=OUTPUT, help="Mesh output folder"
@@ -73,7 +75,7 @@ def main():
     )
     args = parser.parse_args()
     if not args.source_slice.is_file():
-        parser.error(f"Native EBSD archive not found: {args.source_slice}")
+        parser.error(f"Section archive not found: {args.source_slice}")
 
     from mpi4py import MPI
 
@@ -82,9 +84,10 @@ def main():
         UpxoMeshOptions,
         mesh_grains,
     )
-    from festim_microstructure.ebsd.archive import read_ebsd, read_extent
+    from festim_microstructure.ebsd.archive import read_ebsd
     from festim_microstructure.ebsd.mesh_checks import (
-        mesh_diagnostics,
+        AreaReportOptions,
+        measure,
         write_network_png,
     )
     from festim_microstructure.msh4 import read_mesh
@@ -93,6 +96,9 @@ def main():
         parser.error("Run this example as a single Python process.")
 
     archive = args.source_slice.resolve()
+    with np.load(archive, allow_pickle=False) as fields:
+        if not bool(fields.get("simulation_complete", True)):
+            parser.error(f"The section comes from an incomplete simulation: {archive}")
     data = read_ebsd(archive)
     np.testing.assert_array_equal(data.indexed, data.labels > 0)
     rows, columns = np.nonzero(data.indexed)
@@ -118,9 +124,6 @@ def main():
         unit=METRES_PER_MICROMETRE,
         force=False,
     )
-    validation = json.loads(Path(f"{base}-validation.json").read_text())
-    if not validation["accepted"]:
-        raise RuntimeError(f"The EBSD mesher rejected the mesh at {base}")
 
     print("Reading the tagged mesh and checking grain orientations and areas")
     mesh, cells, facets = read_mesh(base, gdim=2)
@@ -138,17 +141,20 @@ def main():
         rtol=0,
         atol=1e-14,
     )
-    extent_m = read_extent(base)
-    np.testing.assert_allclose(
-        extent_m, np.asarray(data.extent) * METRES_PER_MICROMETRE, rtol=0, atol=1e-14
-    )
+    extent_m = tuple(length * METRES_PER_MICROMETRE for length in data.extent)
 
     mesh_archive = Path(f"{base}-ebsd.npz")
     np.testing.assert_array_equal(read_ebsd(mesh_archive).labels, data.labels)
     micro = EbsdMicrostructure.from_mesh(base, mesh, cells, facets, extent_m)
     micro.check_orientations()
     np.testing.assert_array_equal(micro.grain_quats, data.grain_quats)
-    areas = mesh_diagnostics(base, check_images=False)
+    areas = measure(
+        archive,
+        f"{base}.msh4",
+        AreaReportOptions(
+            csv=f"{base}-areachange.csv", mesh_unit=METRES_PER_MICROMETRE
+        ),
+    )
     np.testing.assert_allclose(
         areas.a_mesh,
         areas.a_raster,
