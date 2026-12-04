@@ -21,7 +21,7 @@ import numpy as np
 from scipy import ndimage
 
 import festim_microstructure as fm
-from festim_microstructure.ebsd import upxo
+from festim_microstructure.ebsd import mesh_grains
 from festim_microstructure.ebsd.archive import (
     EbsdData,
     read_ebsd,
@@ -29,6 +29,7 @@ from festim_microstructure.ebsd.archive import (
     write_ebsd,
 )
 from festim_microstructure.ebsd.mesh_checks import mesh_diagnostics, write_network_png
+from festim_microstructure.ebsd.options import DEFAULT_WORKER_TIMEOUT
 from festim_microstructure.ebsd.plotting import use_agg
 from festim_microstructure.msh4 import read_mesh, read_msh4
 
@@ -316,7 +317,7 @@ def run_case(data, archive, directory, mode, deadline):
         mesh_size_bulk=4.5,
         n_threads=1,
     )
-    timeout = min(upxo.DEFAULT_WORKER_TIMEOUT, remaining)
+    timeout = min(DEFAULT_WORKER_TIMEOUT, remaining)
     report = {
         "mode": mode,
         "status": "running",
@@ -330,7 +331,7 @@ def run_case(data, archive, directory, mode, deadline):
         flush=True,
     )
     try:
-        base = upxo.mesh_ebsd(
+        base = mesh_grains(
             archive,
             options,
             workdir=directory,
