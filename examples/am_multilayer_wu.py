@@ -8,7 +8,9 @@ step. This example defaults to a 1.0 by 0.5 mm footprint, 40 deposited layers,
 and a 10 µm grid. The map is taken half a voxel inside one side and coloured
 by build direction. The experimental map's exact location and IPF reference
 direction are unspecified. The initial grains are synthetic and the model
-uses Materialite's default grain kinetics.
+uses Materialite's default grain kinetics. The run also exports interactive
+spin and IPF views of the full domain. Press Q in each PyVista window to
+save its current view.
 https://doi.org/10.3390/met16070741
 """
 
@@ -16,7 +18,12 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-from am_multilayer import MeltTrackingModel
+from am_multilayer import (
+    IPF_DIRECTION,
+    IPF_SYMMETRY,
+    MeltTrackingModel,
+    save_domain_html,
+)
 from materialite import Material, get_ipf_colors
 from materialite.models.convolution_microstructure_model import LaserBeam
 from materialite.tensor import Orientation
@@ -160,7 +167,7 @@ def save_side_ipf(
     if not valid.any():
         raise RuntimeError("No resolidified pixels in the side-plane window")
 
-    colors = get_ipf_colors([0, 0, 1], orientations, "bcc")
+    colors = get_ipf_colors(IPF_DIRECTION, orientations, IPF_SYMMETRY)
     rgb = np.full((*side_spins.shape, 3), 0.9)
     rgb[valid] = colors[side_spins[valid]]
     extent = (
@@ -190,6 +197,9 @@ def main():
     parser.add_argument("--voxel-um", type=float, default=10.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument(
+        "--no-show", action="store_true", help="Save only the section PNG"
+    )
     args = parser.parse_args()
 
     dx = args.voxel_um * 1e-6
@@ -269,6 +279,8 @@ def main():
         dx,
         args.output,
     )
+    if not args.no_show:
+        save_domain_html(result, orientations, args.output.parent)
 
 
 if __name__ == "__main__":

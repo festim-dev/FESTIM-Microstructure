@@ -67,7 +67,17 @@ python examples/am_multilayer.py
 ```
 
 The simulation writes `examples/results/am_multilayer/ipf_bd.png`. Use
-`--output` to choose a different PNG path.
+`--output` to choose a different PNG path. Both `am_multilayer.py` and
+`am_multilayer_wu.py` also open PyVista windows for the spin field and the
+build-direction IPF map of the full domain. Press Q in each window to save its
+current view as `spin.html` or `ipf.html` alongside the PNG. Both HTML files
+show the domain lengths in micrometres, and `ipf.html` includes a BCC IPF key.
+
+With PyVista 0.49 or later, install the HTML exporter with
+`python -m pip install trame-pyvista`. Set `PYVISTA_OFF_SCREEN=true` to save
+both HTML files without opening windows. Pass `--no-show` for PNG-only runs.
+On WSL, use `GALLIUM_DRIVER=d3d12` as in the original Materialite demo if the
+viewer has OpenGL trouble.
 
 To re-export a previously saved raw section and mesh it, use the standard
 FESTIM/UPXO environment. These two steps run on the CPU. The mesher's Taubin

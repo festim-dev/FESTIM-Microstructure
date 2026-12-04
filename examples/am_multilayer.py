@@ -4,7 +4,9 @@ Run in the FESTIM-Microstructure environment with Materialite and CUDA:
     python examples/am_multilayer.py
 
 The default ten-layer run writes a build-direction IPF map of the central
-x-z section. The model uses a local scan window and a synthetic substrate.
+x-z section and exports interactive spin and IPF views of the full domain.
+Press Q in each PyVista window to save its current view. The model uses a
+local scan window and a synthetic substrate.
 https://doi.org/10.1016/j.matdes.2023.112363
 """
 
@@ -14,7 +16,12 @@ from pathlib import Path
 import cupy as cp
 import matplotlib as mpl
 import numpy as np
-from materialite import Material, get_ipf_colors
+import pyvista as pv
+from materialite import Material, get_ipf, get_ipf_colors
+from materialite.get_ipf_colors import (
+    _get_ipf_colors_from_fundamental_points,
+    _get_stereographic_projection,
+)
 from materialite.models.convolution_microstructure_model import (
     ConvolutionMicrostructureGPUModel,
     LaserBeam,
@@ -25,6 +32,9 @@ from matplotlib import pyplot as plt
 mpl.use("Agg")
 
 OUTPUT = Path(__file__).resolve().parent / "results" / "am_multilayer" / "ipf_bd.png"
+IPF_DIRECTION = [0, 0, 1]
+IPF_SYMMETRY = "bcc"
+ANNOTATION_COLOR = "#273748"
 
 # Chen et al., Section 2.1 and Table 1.
 REFERENCE_LAYERS = 10  # Number of deposited layers.
@@ -136,7 +146,7 @@ def save_wall_ipf(spin, temperature, melted, orientations, dx, layers, output):
     if not indexed.any():
         raise RuntimeError("The central section contains no resolidified wall pixels")
 
-    colors = get_ipf_colors([0, 0, 1], orientations, "bcc")
+    colors = get_ipf_colors(IPF_DIRECTION, orientations, IPF_SYMMETRY)
     rgb = np.full((*spin.shape, 3), 0.85)
     rgb[indexed] = colors[spin[indexed]]
     dx_um = dx * 1e6
@@ -161,6 +171,104 @@ def save_wall_ipf(spin, temperature, melted, orientations, dx, layers, output):
     plt.close(fig)
 
 
+# Adapted from NASA Materialite's TESTING/am-microstructure-example-test.py.
+def _add_domain_grid(plotter, grid):
+    lengths = np.diff(np.asarray(grid.bounds).reshape(3, 2), axis=1).ravel()
+    plotter.show_grid(
+        mesh=grid,
+        xtitle=f"X ({lengths[0]:g} µm)",
+        ytitle=f"Y ({lengths[1]:g} µm)",
+        ztitle=f"Z ({lengths[2]:g} µm)",
+        n_xlabels=5,
+        n_ylabels=3,
+        n_zlabels=3,
+        fmt="%.0f",
+        font_size=12,
+        location="outer",
+        color=ANNOTATION_COLOR,
+    )
+
+
+def _add_ipf_key(plotter):
+    # Sample crystal poles in the cubic fundamental region 0 <= y <= x <= z.
+    samples = np.linspace(0, 1, 41)
+    x, y = np.meshgrid(samples, samples)
+    inside = y <= x
+    poles = np.column_stack((x[inside], y[inside], np.ones(inside.sum())))
+    points = _get_stereographic_projection(poles)
+    cloud = pv.PolyData(np.column_stack((points, np.zeros(len(points)))))
+    cloud.point_data["rgb"] = _get_ipf_colors_from_fundamental_points(
+        poles, IPF_SYMMETRY
+    )
+
+    # Meshes and geometric text are serialized into the browser scene.
+    plotter.add_mesh(cloud.delaunay_2d(), scalars="rgb", rgb=True, lighting=False)
+    _, boundary = get_ipf(IPF_DIRECTION, Orientation.identity(), IPF_SYMMETRY)
+    outline = pv.lines_from_points(
+        np.column_stack((boundary, np.full(len(boundary), 0.001)))
+    )
+    plotter.add_mesh(outline, color=ANNOTATION_COLOR, lighting=False)
+
+    labels = (
+        ("BCC IPF-Z", (0.21, 0.445, 0), 0.039),
+        ("[001]", (0.015, -0.04, 0), 0.030),
+        ("[101]", (0.395, -0.04, 0), 0.030),
+        ("[111]", (0.275, 0.312, 0), 0.030),
+    )
+    for label, center, height in labels:
+        glyphs = pv.Text3D(label, center=center, height=height, depth=0)
+        plotter.add_mesh(glyphs, color=ANNOTATION_COLOR, lighting=False)
+
+    plotter.view_xy()
+    plotter.disable()
+
+
+def _save_scene(plotter, path):
+    if hasattr(plotter, "trame"):
+        plotter.trame.export_html(path)
+    else:
+        plotter.export_html(path)
+    print(f"Saved {path}")
+
+
+def save_domain_html(material, orientations, output_dir):
+    """Render and export the full simulation domain as spin and IPF scenes."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    # VTK numbers cells with x varying fastest. Plot in domain-relative microns.
+    fields = material.get_fields().sort_values(["z", "y", "x"])
+    grid = pv.ImageData(
+        dimensions=material.dimensions + 1,
+        spacing=material.spacing * 1e6,
+    )
+    grid.cell_data["spin"] = fields["spin"].to_numpy(dtype=np.int32)
+
+    plotter = pv.Plotter(notebook=False, window_size=(1200, 650))
+    plotter.add_mesh(grid, scalars="spin", cmap="coolwarm", lighting=True)
+    _add_domain_grid(plotter, grid)
+    plotter.show(
+        before_close_callback=lambda scene: _save_scene(scene, output_dir / "spin.html")
+    )
+
+    colors = get_ipf_colors(IPF_DIRECTION, orientations, IPF_SYMMETRY)
+    colors[0] = 0
+    grid.cell_data["ipf_color"] = colors[grid.cell_data["spin"]]
+    plotter = pv.Plotter(
+        notebook=False,
+        shape=(1, 2),
+        col_weights=(4, 1),
+        border=False,
+        window_size=(1200, 650),
+    )
+    plotter.add_mesh(grid, scalars="ipf_color", rgb=True, lighting=True)
+    _add_domain_grid(plotter, grid)
+    plotter.subplot(0, 1)
+    _add_ipf_key(plotter)
+    plotter.subplot(0, 0)
+    plotter.show(
+        before_close_callback=lambda scene: _save_scene(scene, output_dir / "ipf.html")
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layers", type=int, default=REFERENCE_LAYERS)
@@ -182,6 +290,9 @@ def main():
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=OUTPUT, help="Output PNG path")
+    parser.add_argument(
+        "--no-show", action="store_true", help="Save only the section PNG"
+    )
     args = parser.parse_args()
     if args.output.is_dir():
         parser.error("Pass a file path to --output, such as results/ipf_bd.png")
@@ -249,6 +360,8 @@ def main():
         args.output,
     )
     print(args.output)
+    if not args.no_show:
+        save_domain_html(result, orientations, args.output.parent)
 
 
 if __name__ == "__main__":
