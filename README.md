@@ -63,6 +63,9 @@ scripts. `--no-deps` preserves the dependency stack installed by the environment
 file. The active interpreter runs both the solver and EBSD mesher. Set
 `FM_EBSD_PYTHON` to run the EBSD worker in a different interpreter.
 
+For the optional CUDA simulation and section-to-mesh workflow, see the
+[Materialite multilayer example](examples/README.md#materialite-multilayer-workflow).
+
 CI creates this environment from scratch and runs the complete test suite;
 missing dependencies or skipped tests fail that job. To check EBSD mesh
 reconstruction, boundary exchange and inventory conservation locally, run:
